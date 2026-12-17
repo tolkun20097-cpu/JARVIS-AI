@@ -1,0 +1,7 @@
+flask
+google-genai
+edge-tts
+authlib
+requests
+werkzeug
+gunicorn
