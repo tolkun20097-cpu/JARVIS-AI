@@ -1,5 +1,5 @@
 # ============================================================
-# TJ-AI (Tolkun & Jarvis AI) — JARVIS-AI v1.4.0 (Studio + Games + Glass Sphere + Auto-Retry 503)
+# TJ-AI (Tolkun & Jarvis AI) — JARVIS-AI v1.4.0 (Studio + Games + Glass Sphere + Auto-Retry 503 + Mobile + OAuth Fix)
 # Создатель и основатель компании TJ-AI: Толкунбек Мадышбаев
 # ============================================================
 import os
@@ -47,6 +47,8 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # до 16 МБ для ск�
 
 
 def get_secret_key():
+    if os.environ.get("FLASK_SECRET_KEY"):
+        return os.environ.get("FLASK_SECRET_KEY")
     if os.path.exists(SECRET_FILE):
         with open(SECRET_FILE, "rb") as f:
             return f.read()
@@ -275,35 +277,36 @@ async def _synthesize_tts(text: str) -> bytes:
     return bytes(audio_chunks)
 
 
-# ================= СТРАНИЦА ВХОДА =================
+# ================= СТРАНИЦА ВХОДА (АДАПТИВНАЯ) =================
 AUTH_HTML = r"""
 <!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>{{ ai_name }} v{{ version }} — Вход</title>
   <style>
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif;
       background:
         radial-gradient(circle at 50% 42%, rgba(20, 48, 108, 0.55) 0%, rgba(10, 18, 42, 0.72) 45%, rgba(6, 7, 13, 0.96) 80%),
         radial-gradient(circle at 50% 95%, rgba(125, 18, 38, 0.55) 0%, rgba(74, 10, 24, 0.25) 40%, rgba(0, 0, 0, 0) 70%),
         linear-gradient(180deg, #070d1f 0%, #0a1026 55%, #1d0911 100%);
-      color: #e6edf3; display: flex; align-items: center; justify-content: center; height: 100vh;
+      color: #e6edf3; display: flex; align-items: center; justify-content: center; min-height: 100dvh;
     }
     .card {
       width: 100%; max-width: 390px; background: rgba(18, 20, 29, 0.92);
-      border: 1px solid #2b2f3a; border-radius: 20px; padding: 30px;
+      border: 1px solid #2b2f3a; border-radius: 20px; padding: 26px 22px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65); backdrop-filter: blur(12px);
     }
-    h2 { margin: 0 0 6px; font-size: 22px; display: flex; align-items: center; gap: 8px; }
+    h2 { margin: 0 0 6px; font-size: 22px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .ver { font-size: 11px; color: #7aa2ff; background: rgba(79, 124, 255, 0.14); border: 1px solid rgba(79, 124, 255, 0.35); padding: 2px 8px; border-radius: 12px; }
     p.sub { margin: 0 0 20px; color: #8b949e; font-size: 13.5px; }
     .oauth-btn {
       display: flex; align-items: center; justify-content: center; gap: 10px;
-      width: 100%; padding: 10px 14px; border-radius: 999px; margin-bottom: 10px;
-      text-decoration: none; font-size: 14px; font-weight: 600;
+      width: 100%; padding: 11px 14px; border-radius: 999px; margin-bottom: 10px;
+      text-decoration: none; font-size: 14.5px; font-weight: 600;
       border: 1px solid #30363d; background: #1e212a; color: #f0f6fc;
     }
     .oauth-btn.google { background: #fff; color: #1f2328; border-color: #d0d7de; }
@@ -311,11 +314,11 @@ AUTH_HTML = r"""
     .divider::before, .divider::after { content: ''; flex: 1; border-bottom: 1px solid #2b2f3a; }
     .divider:not(:empty)::before { margin-right: .6em; } .divider:not(:empty)::after { margin-left: .6em; }
     .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .tab { flex: 1; text-align: center; padding: 8px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; color: #8b949e; background: #111319; border: 1px solid #2b2f3a; }
+    .tab { flex: 1; text-align: center; padding: 9px; border-radius: 999px; text-decoration: none; font-size: 13.5px; font-weight: 600; color: #8b949e; background: #111319; border: 1px solid #2b2f3a; }
     .tab.active { color: #fff; background: #232838; border-color: #4f7cff; }
-    input { width: 100%; padding: 11px 14px; margin-bottom: 12px; border-radius: 12px; border: 1px solid #2b2f3a; background: #0e1015; color: #fff; font-size: 14px; }
+    input { width: 100%; padding: 12px 14px; margin-bottom: 12px; border-radius: 12px; border: 1px solid #2b2f3a; background: #0e1015; color: #fff; font-size: 16px; }
     input:focus { outline: none; border-color: #4f7cff; }
-    button.submit { width: 100%; padding: 11px; border-radius: 999px; border: none; background: #3b66f5; color: #fff; font-size: 14.5px; font-weight: 600; cursor: pointer; }
+    button.submit { width: 100%; padding: 12px; border-radius: 999px; border: none; background: #3b66f5; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
     .error { background: rgba(248, 81, 73, 0.14); border: 1px solid rgba(248, 81, 73, 0.45); color: #ff7b72; padding: 9px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 12px; }
   </style>
 </head>
@@ -342,12 +345,13 @@ AUTH_HTML = r"""
 """
 
 
-# ================= СОВРЕМЕННЫЙ ИНТЕРФЕЙС JARVIS-AI v1.4.0 =================
+# ================= СОВРЕМЕННЫЙ ИНТЕРФЕЙС JARVIS-AI v1.4.0 (АДАПТИВНЫЙ) =================
 HTML_UI = r"""
 <!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>{{ ai_name }} — Tolkun &amp; Jarvis AI</title>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
@@ -368,13 +372,21 @@ HTML_UI = r"""
     body {
       margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
       background: #05070e; color: var(--text);
-      display: flex; height: 100vh; overflow: hidden;
+      display: flex; height: 100dvh; overflow: hidden;
     }
+
+    #overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0, 0, 0, 0.58); z-index: 40;
+      backdrop-filter: blur(2px);
+    }
+    #overlay.show { display: block; }
 
     #sidebar {
       width: 268px; background: var(--sidebar-bg); border-right: 1px solid #1b2030;
       display: flex; flex-direction: column; padding: 14px 12px; gap: 10px;
-      transition: margin-left 0.22s ease; flex-shrink: 0;
+      transition: margin-left 0.22s ease, transform 0.22s ease; flex-shrink: 0;
+      z-index: 50;
     }
     #sidebar.collapsed { margin-left: -268px; }
     .brand-row {
@@ -395,8 +407,8 @@ HTML_UI = r"""
     .nav-btn.primary { background: #181c2b; border: 1px solid #2b3248; }
     .nav-btn:hover { background: var(--surface-hover); }
     #searchChats {
-      width: 100%; padding: 8px 12px; border-radius: 999px;
-      border: 1px solid #262c3e; background: #090b12; color: var(--text); font-size: 13px;
+      width: 100%; padding: 9px 12px; border-radius: 999px;
+      border: 1px solid #262c3e; background: #090b12; color: var(--text); font-size: 14px;
     }
     #searchChats:focus { outline: none; border-color: var(--accent); }
     .sidebar-section { font-size: 11.5px; color: var(--muted); padding: 6px 10px 2px; font-weight: 600; }
@@ -413,7 +425,7 @@ HTML_UI = r"""
     #chatList { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
     .chat-item {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 12px; border-radius: 999px; cursor: pointer;
+      padding: 9px 12px; border-radius: 999px; cursor: pointer;
       font-size: 13.5px; color: #c4c7c5; gap: 6px;
     }
     .chat-item:hover { background: #1a1f2e; color: #fff; }
@@ -454,43 +466,45 @@ HTML_UI = r"""
     .top-bar {
       position: absolute; top: 0; left: 0; right: 0; z-index: 10;
       display: flex; justify-content: space-between; align-items: center;
-      padding: 12px 18px; pointer-events: none;
+      padding: 12px 14px; pointer-events: none;
     }
     .top-bar > * { pointer-events: auto; }
     .icon-circle {
-      background: rgba(20, 24, 38, 0.75); border: 1px solid #2b3248;
-      color: var(--text); width: 34px; height: 34px; border-radius: 50%;
+      background: rgba(20, 24, 38, 0.78); border: 1px solid #2b3248;
+      color: var(--text); width: 38px; height: 38px; border-radius: 50%;
       display: flex; align-items: center; justify-content: center; cursor: pointer;
-      backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px); font-size: 17px;
     }
     .icon-circle:hover { background: var(--surface-hover); }
     .top-right { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
     .tts-chip {
-      display: flex; align-items: center; gap: 5px; background: rgba(20, 24, 38, 0.75);
-      border: 1px solid #2b3248; padding: 5px 10px; border-radius: 999px; cursor: pointer;
+      display: flex; align-items: center; gap: 6px; background: rgba(20, 24, 38, 0.78);
+      border: 1px solid #2b3248; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+      color: #dbeafe;
     }
 
     #chat {
-      flex: 1; overflow-y: auto; padding: 64px 20px 185px;
-      display: flex; flex-direction: column; align-items: center; gap: 22px;
+      flex: 1; overflow-y: auto; padding: 64px 16px 165px;
+      display: flex; flex-direction: column; align-items: center; gap: 20px;
       scroll-behavior: smooth;
     }
     #chat.empty-mode {
-      justify-content: center; padding-bottom: 125px;
+      justify-content: center; padding-bottom: 115px;
     }
     .msg-wrap { width: 100%; max-width: 780px; display: flex; flex-direction: column; }
     .msg-user {
-      align-self: flex-end; max-width: 78%;
+      align-self: flex-end; max-width: 82%;
       background: rgba(30, 36, 54, 0.9); border: 1px solid #303a56;
-      padding: 12px 16px; border-radius: 20px 20px 6px 20px;
-      font-size: 15px; line-height: 1.5; white-space: pre-wrap;
+      padding: 11px 15px; border-radius: 18px 18px 5px 18px;
+      font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
     }
     .msg-img {
-      max-width: 280px; max-height: 220px; border-radius: 14px;
+      max-width: 260px; max-height: 220px; border-radius: 12px;
       border: 1px solid #323643; margin-bottom: 8px; display: block; object-fit: cover;
     }
     .msg-model {
       align-self: flex-start; width: 100%; font-size: 15px; line-height: 1.65; color: #e8eaed;
+      word-break: break-word;
     }
     .msg-model p { margin: 0 0 12px; }
     .msg-model p:last-child { margin-bottom: 0; }
@@ -504,17 +518,17 @@ HTML_UI = r"""
       animation: orbFloat 5.5s ease-in-out infinite;
     }
     #jarvisOrbCanvas {
-      width: min(760px, 94vw);
-      height: 290px;
+      width: min(760px, 96vw);
+      height: 250px;
       display: block;
       pointer-events: none;
     }
     .jarvis-orb-title {
-      font-size: 28px; font-weight: 700; letter-spacing: 3px;
-      color: #f0f9ff; text-shadow: 0 0 18px rgba(56, 189, 248, 0.65); margin: -12px 0 0;
+      font-size: 26px; font-weight: 700; letter-spacing: 3px;
+      color: #f0f9ff; text-shadow: 0 0 18px rgba(56, 189, 248, 0.65); margin: -10px 0 0;
     }
     .jarvis-orb-sub {
-      font-size: 16px; color: #cbd5e1; margin-top: 2px; letter-spacing: 0.4px;
+      font-size: 15px; color: #cbd5e1; margin-top: 2px; letter-spacing: 0.4px;
     }
     @keyframes orbFloat {
       0%, 100% { transform: translateY(0px); }
@@ -523,11 +537,11 @@ HTML_UI = r"""
 
     .studio-chips {
       display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
-      margin-top: 14px; max-width: 680px;
+      margin-top: 12px; max-width: 680px; padding: 0 8px;
     }
     .studio-chip {
       background: rgba(22, 28, 46, 0.78); border: 1px solid rgba(96, 165, 250, 0.3);
-      color: #dbeafe; padding: 7px 14px; border-radius: 999px;
+      color: #dbeafe; padding: 7px 13px; border-radius: 999px;
       font-size: 13px; cursor: pointer; transition: 0.18s;
       backdrop-filter: blur(8px);
     }
@@ -544,14 +558,14 @@ HTML_UI = r"""
     }
     .code-header {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 14px; background: var(--code-header); border-bottom: 1px solid #262933;
-      font-size: 12.5px; color: #c4c7c5;
+      padding: 8px 12px; background: var(--code-header); border-bottom: 1px solid #262933;
+      font-size: 12.5px; color: #c4c7c5; flex-wrap: wrap; gap: 6px;
     }
     .code-lang { font-weight: 600; letter-spacing: 0.02em; text-transform: capitalize; }
-    .code-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .code-btns { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
     .code-action {
       background: transparent; border: none; color: #9aa0a6;
-      padding: 4px 8px; border-radius: 6px; cursor: pointer; font-size: 12.5px;
+      padding: 4px 8px; border-radius: 6px; cursor: pointer; font-size: 12px;
       display: flex; align-items: center; gap: 4px;
     }
     .code-action:hover { background: #2a2d37; color: #fff; }
@@ -559,23 +573,21 @@ HTML_UI = r"""
       background: rgba(34, 197, 94, 0.16); color: #4ade80;
       border: 1px solid rgba(34, 197, 94, 0.38);
     }
-    .code-action.run-btn:hover { background: rgba(34, 197, 94, 0.28); color: #86efac; }
     .code-action.full-btn {
       background: rgba(56, 189, 248, 0.16); color: #7dd3fc;
       border: 1px solid rgba(56, 189, 248, 0.38);
     }
-    .code-action.full-btn:hover { background: rgba(56, 189, 248, 0.28); color: #e0f2fe; }
     .code-card pre {
-      margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--code-bg);
+      margin: 0; padding: 12px 14px; overflow-x: auto; background: var(--code-bg);
     }
     .code-card pre code {
-      font-family: 'Fira Code', 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.55;
+      font-family: 'Fira Code', 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.5;
     }
     .preview-frame-wrap {
       border-top: 1px solid #2b2e38; background: #0a0c12; padding: 8px;
     }
     .preview-iframe {
-      width: 100%; height: 380px; border: 1px solid #2b3248; border-radius: 10px; background: #090b10;
+      width: 100%; height: 340px; border: 1px solid #2b3248; border-radius: 10px; background: #090b10;
     }
 
     #gameModal {
@@ -585,7 +597,7 @@ HTML_UI = r"""
     #gameModal.open { display: flex; }
     .game-modal-bar {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 18px; background: #0c0e16; border-bottom: 1px solid #2b3248;
+      padding: 10px 14px; background: #0c0e16; border-bottom: 1px solid #2b3248;
       color: #e8eaed; font-size: 14px; font-weight: 600;
     }
     .game-modal-close {
@@ -593,7 +605,6 @@ HTML_UI = r"""
       color: #fca5a5; padding: 6px 14px; border-radius: 999px; cursor: pointer;
       font-size: 13px; font-weight: 600;
     }
-    .game-modal-close:hover { background: rgba(239, 68, 68, 0.35); color: #fff; }
     #gameModalFrame { flex: 1; width: 100%; border: none; background: #000; }
 
     .tool-badge {
@@ -605,16 +616,16 @@ HTML_UI = r"""
     .composer-outer {
       position: fixed; bottom: 0; left: 268px; right: 0;
       display: flex; flex-direction: column; align-items: center;
-      padding: 12px 20px 14px; pointer-events: none;
+      padding: 10px 12px 10px; pointer-events: none;
       transition: left 0.22s ease;
     }
     #sidebar.collapsed ~ #main .composer-outer { left: 0; }
     .composer-card {
       pointer-events: auto; width: 100%; max-width: 740px;
-      background: rgba(20, 23, 35, 0.92); border: 1px solid #30374e; border-radius: 26px;
-      padding: 10px 14px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+      background: rgba(20, 23, 35, 0.94); border: 1px solid #30374e; border-radius: 24px;
+      padding: 8px 12px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
       backdrop-filter: blur(12px);
-      display: flex; flex-direction: column; gap: 8px;
+      display: flex; flex-direction: column; gap: 6px;
     }
     #previewArea { display: none; flex-wrap: wrap; gap: 8px; padding: 2px 4px; }
     #previewArea.show { display: flex; }
@@ -622,18 +633,18 @@ HTML_UI = r"""
       position: relative; display: inline-flex; align-items: center; gap: 6px;
       background: #252832; border: 1px solid #373b49; border-radius: 12px; padding: 4px;
     }
-    .preview-chip img { width: 62px; height: 62px; object-fit: cover; border-radius: 9px; display: block; }
+    .preview-chip img { width: 58px; height: 58px; object-fit: cover; border-radius: 9px; display: block; }
     .preview-chip .file-tag { padding: 6px 10px; font-size: 12.5px; color: #a8c7fa; }
     .preview-del {
       position: absolute; top: -6px; right: -6px; width: 20px; height: 20px;
       border-radius: 50%; border: none; background: #da3633; color: #fff;
       font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center;
     }
-    .composer-row { display: flex; align-items: flex-end; gap: 8px; }
+    .composer-row { display: flex; align-items: flex-end; gap: 6px; }
     #input {
       flex: 1; background: transparent; border: none; color: #fff;
-      font-size: 15px; font-family: inherit; resize: none;
-      max-height: 160px; min-height: 24px; line-height: 1.45; padding: 6px 4px;
+      font-size: 16px; font-family: inherit; resize: none;
+      max-height: 140px; min-height: 24px; line-height: 1.4; padding: 6px 4px;
     }
     #input:focus { outline: none; }
     #input::placeholder { color: #8b949e; }
@@ -648,11 +659,32 @@ HTML_UI = r"""
     .c-btn.send:hover { background: #527bff; }
     @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
     .disclaimer {
-      pointer-events: auto; font-size: 11px; color: #7e8599; margin-top: 6px; text-align: center;
+      pointer-events: auto; font-size: 10.5px; color: #7e8599; margin-top: 5px; text-align: center;
+    }
+
+    /* ================= МОБИЛЬНАЯ АДАПТАЦИЯ ================= */
+    @media (max-width: 768px) {
+      #sidebar {
+        position: fixed; top: 0; bottom: 0; left: 0;
+        margin-left: 0 !important;
+        transform: translateX(-100%);
+        width: 280px;
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.65);
+      }
+      #sidebar.open { transform: translateX(0); }
+      .chat-actions { opacity: 1; }
+      .composer-outer { left: 0 !important; padding: 8px 10px 8px; }
+      .disclaimer { font-size: 10px; }
+      #jarvisOrbCanvas { height: 210px; }
+      .jarvis-orb-title { font-size: 22px; }
+      .msg-user { max-width: 90%; font-size: 14.5px; }
+      .msg-model { font-size: 14.5px; }
     }
   </style>
 </head>
 <body>
+  <div id="overlay" onclick="toggleSidebar()"></div>
+
   <aside id="sidebar">
     <div class="brand-row">
       <div class="brand-title"><span class="brand-spark">✦</span> {{ ai_name }}</div>
@@ -682,7 +714,7 @@ HTML_UI = r"""
 
   <div id="main">
     <div class="top-bar">
-      <button class="icon-circle" onclick="document.getElementById('sidebar').classList.toggle('collapsed')" title="Скрыть/показать меню">☰</button>
+      <button class="icon-circle" onclick="toggleSidebar()" title="Скрыть/показать меню">☰</button>
       <div class="top-right">
         <label class="tts-chip"><input type="checkbox" id="ttsToggle"> Озвучивать</label>
       </div>
@@ -696,7 +728,7 @@ HTML_UI = r"""
         <div class="composer-row">
           <input type="file" id="fileInput" style="display:none" accept="image/*,.txt,.py,.md,.json,.csv,.html,.css,.js,.sh,.log" />
           <button type="button" class="c-btn" onclick="document.getElementById('fileInput').click()" title="Прикрепить скриншот или файл">＋</button>
-          <textarea id="input" rows="1" placeholder="Спроси что угодно или вставь скриншот (Ctrl+V)..."></textarea>
+          <textarea id="input" rows="1" placeholder="Спроси что угодно..."></textarea>
           <button type="button" id="micBtn" class="c-btn mic" title="Голосовой ввод">🎤</button>
           <button type="submit" class="c-btn send" title="Отправить">↑</button>
         </div>
@@ -708,7 +740,7 @@ HTML_UI = r"""
   <div id="gameModal">
     <div class="game-modal-bar">
       <span id="gameModalTitle">🎮 Игра — JARVIS-AI</span>
-      <button type="button" class="game-modal-close" onclick="closeGameModal()">✕ Закрыть (Esc)</button>
+      <button type="button" class="game-modal-close" onclick="closeGameModal()">✕ Закрыть</button>
     </div>
     <iframe id="gameModalFrame" sandbox="allow-scripts allow-same-origin allow-pointer-lock"></iframe>
   </div>
@@ -723,6 +755,8 @@ HTML_UI = r"""
     const previewArea = document.getElementById('previewArea');
     const micBtn = document.getElementById('micBtn');
     const ttsToggle = document.getElementById('ttsToggle');
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('overlay');
 
     const storageKey = 'activeChatId_{{ username }}';
     const gamesKey = 'jarvisSavedGames_{{ username }}';
@@ -734,6 +768,22 @@ HTML_UI = r"""
 
     let orbAnimId = null;
     let isJarvisSpeaking = false;
+
+    function toggleSidebar() {
+      if (window.innerWidth <= 768) {
+        sidebar.classList.toggle('open');
+        overlay.classList.toggle('show');
+      } else {
+        sidebar.classList.toggle('collapsed');
+      }
+    }
+
+    function closeMobileSidebar() {
+      if (window.innerWidth <= 768) {
+        sidebar.classList.remove('open');
+        overlay.classList.remove('show');
+      }
+    }
 
     function setJarvisSpeaking(state) {
       isJarvisSpeaking = state;
@@ -756,7 +806,7 @@ HTML_UI = r"""
         const row = document.createElement('div');
         row.className = 'game-item';
         row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">▶ ${g.title}</span><button type="button" class="mini-btn del" title="Удалить">✕</button>`;
-        row.onclick = () => openGameModal(g.code, g.title);
+        row.onclick = () => { openGameModal(g.code, g.title); closeMobileSidebar(); };
         row.querySelector('.del').onclick = (e) => {
           e.stopPropagation();
           savedGames.splice(idx, 1);
@@ -787,7 +837,7 @@ HTML_UI = r"""
 
     input.addEventListener('input', () => {
       input.style.height = 'auto';
-      input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+      input.style.height = Math.min(input.scrollHeight, 140) + 'px';
     });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -1199,7 +1249,7 @@ HTML_UI = r"""
       filtered.forEach(c => {
         const item = document.createElement('div');
         item.className = 'chat-item' + (c.id === currentChatId ? ' active' : '');
-        item.onclick = () => selectChat(c.id);
+        item.onclick = () => { selectChat(c.id); closeMobileSidebar(); };
         const titleSpan = document.createElement('span');
         titleSpan.className = 'chat-title';
         titleSpan.textContent = c.title;
@@ -1248,6 +1298,7 @@ HTML_UI = r"""
       localStorage.setItem(storageKey, newChat.id);
       await loadChats();
       showEmptyState();
+      closeMobileSidebar();
       input.focus();
     }
 
@@ -1359,15 +1410,15 @@ HTML_UI = r"""
 """
 
 
-# ================= РОУТЫ OAUTH =================
-@app.route("/auth/google")
+# ================= РОУТЫ OAUTH (ИСПРАВЛЕНО 405) =================
+@app.route("/auth/google", methods=["GET", "POST"])
 def auth_google():
     if "google" not in oauth._clients:
         return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error="Добавь GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET.")
     return oauth.google.authorize_redirect(url_for("auth_google_callback", _external=True))
 
 
-@app.route("/auth/google/callback")
+@app.route("/auth/google/callback", methods=["GET", "POST"])
 def auth_google_callback():
     try:
         token = oauth.google.authorize_access_token()
@@ -1377,14 +1428,14 @@ def auth_google_callback():
         return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error=f"Ошибка Google OAuth: {e}")
 
 
-@app.route("/auth/github")
+@app.route("/auth/github", methods=["GET", "POST"])
 def auth_github():
     if "github" not in oauth._clients:
         return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error="Добавь GITHUB_CLIENT_ID и GITHUB_CLIENT_SECRET.")
     return oauth.github.authorize_redirect(url_for("auth_github_callback", _external=True))
 
 
-@app.route("/auth/github/callback")
+@app.route("/auth/github/callback", methods=["GET", "POST"])
 def auth_github_callback():
     try:
         token = oauth.github.authorize_access_token()
@@ -1439,14 +1490,14 @@ def register():
     return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="register", error=error)
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["GET", "POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
 
 
 # ================= РОУТЫ ЧАТА =================
-@app.route("/")
+@app.route("/", methods=["GET"])
 @login_required
 def index():
     return render_template_string(HTML_UI, ai_name=AI_NAME, version=APP_VERSION, username=session["username"])
@@ -1624,4 +1675,5 @@ def chat_stream():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5050, debug=False, threaded=True)
+    port = int(os.environ.get("PORT", 5050))
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
