@@ -1,5 +1,5 @@
 # ============================================================
-# TJ-AI (Tolkun & Jarvis AI) — JARVIS-AI v1.4.0 (Studio + Games + Glass Sphere + Auto-Retry 503 + Mobile + OAuth Fix)
+# TJ-AI (Tolkun & Jarvis AI) — JARVIS-AI v1.4.0 (Без авторизации / Прямой вход)
 # Создатель и основатель компании TJ-AI: Толкунбек Мадышбаев
 # ============================================================
 import os
@@ -11,13 +11,10 @@ import base64
 import sqlite3
 import asyncio
 import subprocess
-from functools import wraps
 from flask import (
-    Flask, request, jsonify, Response, session,
-    redirect, url_for, stream_with_context, render_template_string
+    Flask, request, jsonify, Response,
+    stream_with_context, render_template_string
 )
-from werkzeug.security import generate_password_hash, check_password_hash
-from authlib.integrations.flask_client import OAuth
 from google import genai
 from google.genai import types
 import edge_tts
@@ -28,60 +25,19 @@ AI_NAME = "JARVIS-AI"
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
 MODEL_NAME = "gemini-3.5-flash-lite"
 DB_FILE = "chats.db"
-SECRET_FILE = ".flask_secret"
 TTS_VOICE = "ru-RU-DmitryNeural"
 
 CREATOR_NAME = "Толкунбек Мадышбаев"
 COMPANY_NAME = "TJ-AI"
 COMPANY_FULL = "Tolkun & Jarvis AI"
 
-# === OAuth-ключи ===
-GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
-GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
-GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
-GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
+# Один локальный профиль без входа и регистрации
+DEFAULT_USER_ID = 1
+DEFAULT_USERNAME = "Толкунбек"
 
 client = genai.Client(api_key=API_KEY) if API_KEY else None
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # до 16 МБ для скриншотов
-
-
-def get_secret_key():
-    if os.environ.get("FLASK_SECRET_KEY"):
-        return os.environ.get("FLASK_SECRET_KEY")
-    if os.path.exists(SECRET_FILE):
-        with open(SECRET_FILE, "rb") as f:
-            return f.read()
-    key = os.urandom(24)
-    with open(SECRET_FILE, "wb") as f:
-        f.write(key)
-    return key
-
-
-app.secret_key = get_secret_key()
-
-# ================= НАСТРОЙКА OAUTH =================
-oauth = OAuth(app)
-
-if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET:
-    oauth.register(
-        name="google",
-        client_id=GOOGLE_CLIENT_ID,
-        client_secret=GOOGLE_CLIENT_SECRET,
-        server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-        client_kwargs={"scope": "openid email profile"},
-    )
-
-if GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET:
-    oauth.register(
-        name="github",
-        client_id=GITHUB_CLIENT_ID,
-        client_secret=GITHUB_CLIENT_SECRET,
-        access_token_url="https://github.com/login/oauth/access_token",
-        authorize_url="https://github.com/login/oauth/authorize",
-        api_base_url="https://api.github.com/",
-        client_kwargs={"scope": "read:user user:email"},
-    )
 
 
 # ================= БАЗА ДАННЫХ =================
@@ -104,11 +60,11 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        user_cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
-        if "email" not in user_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
-        if "provider" not in user_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN provider TEXT DEFAULT 'local'")
+        # Гарантируем, что локальный пользователь существует
+        conn.execute(
+            "INSERT OR IGNORE INTO users (id, username, provider) VALUES (?, ?, 'local')",
+            (DEFAULT_USER_ID, DEFAULT_USERNAME)
+        )
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS chats (
@@ -147,38 +103,6 @@ def init_db():
 
 
 init_db()
-
-
-def login_or_create_oauth_user(email: str, name: str, provider: str):
-    with get_db() as conn:
-        user = conn.execute("SELECT id, username FROM users WHERE email = ?", (email,)).fetchone() if email else None
-        if not user:
-            base_username = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ_]", "", name) or (email.split("@")[0] if email else provider)
-            username, counter = base_username, 1
-            while conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
-                username = f"{base_username}_{counter}"
-                counter += 1
-            cur = conn.execute(
-                "INSERT INTO users (username, email, provider, password_hash) VALUES (?, ?, ?, ?)",
-                (username, email, provider, None)
-            )
-            user_id = cur.lastrowid
-        else:
-            user_id, username = user["id"], user["username"]
-    session["user_id"] = user_id
-    session["username"] = username
-    return redirect(url_for("index"))
-
-
-def login_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        if "user_id" not in session:
-            if request.path.startswith("/chats") or request.path in ("/chat_stream", "/tts"):
-                return jsonify({"error": "Требуется авторизация"}), 401
-            return redirect(url_for("login"))
-        return fn(*args, **kwargs)
-    return wrapper
 
 
 # ================= ИНСТРУМЕНТЫ СИСТЕМЫ (TOOLS) =================
@@ -277,75 +201,7 @@ async def _synthesize_tts(text: str) -> bytes:
     return bytes(audio_chunks)
 
 
-# ================= СТРАНИЦА ВХОДА (АДАПТИВНАЯ) =================
-AUTH_HTML = r"""
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>{{ ai_name }} v{{ version }} — Вход</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif;
-      background:
-        radial-gradient(circle at 50% 42%, rgba(20, 48, 108, 0.55) 0%, rgba(10, 18, 42, 0.72) 45%, rgba(6, 7, 13, 0.96) 80%),
-        radial-gradient(circle at 50% 95%, rgba(125, 18, 38, 0.55) 0%, rgba(74, 10, 24, 0.25) 40%, rgba(0, 0, 0, 0) 70%),
-        linear-gradient(180deg, #070d1f 0%, #0a1026 55%, #1d0911 100%);
-      color: #e6edf3; display: flex; align-items: center; justify-content: center; min-height: 100dvh;
-    }
-    .card {
-      width: 100%; max-width: 390px; background: rgba(18, 20, 29, 0.92);
-      border: 1px solid #2b2f3a; border-radius: 20px; padding: 26px 22px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65); backdrop-filter: blur(12px);
-    }
-    h2 { margin: 0 0 6px; font-size: 22px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .ver { font-size: 11px; color: #7aa2ff; background: rgba(79, 124, 255, 0.14); border: 1px solid rgba(79, 124, 255, 0.35); padding: 2px 8px; border-radius: 12px; }
-    p.sub { margin: 0 0 20px; color: #8b949e; font-size: 13.5px; }
-    .oauth-btn {
-      display: flex; align-items: center; justify-content: center; gap: 10px;
-      width: 100%; padding: 11px 14px; border-radius: 999px; margin-bottom: 10px;
-      text-decoration: none; font-size: 14.5px; font-weight: 600;
-      border: 1px solid #30363d; background: #1e212a; color: #f0f6fc;
-    }
-    .oauth-btn.google { background: #fff; color: #1f2328; border-color: #d0d7de; }
-    .divider { display: flex; align-items: center; color: #8b949e; font-size: 12px; margin: 14px 0; }
-    .divider::before, .divider::after { content: ''; flex: 1; border-bottom: 1px solid #2b2f3a; }
-    .divider:not(:empty)::before { margin-right: .6em; } .divider:not(:empty)::after { margin-left: .6em; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .tab { flex: 1; text-align: center; padding: 9px; border-radius: 999px; text-decoration: none; font-size: 13.5px; font-weight: 600; color: #8b949e; background: #111319; border: 1px solid #2b2f3a; }
-    .tab.active { color: #fff; background: #232838; border-color: #4f7cff; }
-    input { width: 100%; padding: 12px 14px; margin-bottom: 12px; border-radius: 12px; border: 1px solid #2b2f3a; background: #0e1015; color: #fff; font-size: 16px; }
-    input:focus { outline: none; border-color: #4f7cff; }
-    button.submit { width: 100%; padding: 12px; border-radius: 999px; border: none; background: #3b66f5; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
-    .error { background: rgba(248, 81, 73, 0.14); border: 1px solid rgba(248, 81, 73, 0.45); color: #ff7b72; padding: 9px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 12px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h2>✦ {{ ai_name }} <span class="ver">v{{ version }}</span></h2>
-    <p class="sub">TJ-AI (Tolkun &amp; Jarvis AI) — вход</p>
-    {% if error %}<div class="error">{{ error }}</div>{% endif %}
-    <a href="/auth/google" class="oauth-btn google"><span>G</span> Войти через Google</a>
-    <a href="/auth/github" class="oauth-btn"><span>⌨</span> Войти через GitHub</a>
-    <div class="divider">или по логину</div>
-    <div class="tabs">
-      <a href="/login" class="tab {{ 'active' if mode == 'login' else '' }}">Вход</a>
-      <a href="/register" class="tab {{ 'active' if mode == 'register' else '' }}">Регистрация</a>
-    </div>
-    <form method="POST">
-      <input type="text" name="username" placeholder="Логин" required minlength="3" autocomplete="username" />
-      <input type="password" name="password" placeholder="Пароль" required minlength="4" />
-      <button type="submit" class="submit">{{ 'Войти' if mode == 'login' else 'Создать аккаунт' }}</button>
-    </form>
-  </div>
-</body>
-</html>
-"""
-
-
-# ================= СОВРЕМЕННЫЙ ИНТЕРФЕЙС JARVIS-AI v1.4.0 (АДАПТИВНЫЙ) =================
+# ================= СОВРЕМЕННЫЙ ИНТЕРФЕЙС JARVIS-AI v1.4.0 (БЕЗ ВХОДА) =================
 HTML_UI = r"""
 <!DOCTYPE html>
 <html lang="ru">
@@ -453,8 +309,6 @@ HTML_UI = r"""
     }
     .profile-name { font-size: 13.5px; font-weight: 600; line-height: 1.2; }
     .profile-sub { font-size: 11px; color: var(--muted); }
-    .logout-link { color: var(--muted); text-decoration: none; font-size: 13px; padding: 6px 8px; border-radius: 8px; }
-    .logout-link:hover { color: #ff7b72; background: rgba(248, 81, 73, 0.12); }
 
     #main {
       flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative;
@@ -662,7 +516,6 @@ HTML_UI = r"""
       pointer-events: auto; font-size: 10.5px; color: #7e8599; margin-top: 5px; text-align: center;
     }
 
-    /* ================= МОБИЛЬНАЯ АДАПТАЦИЯ ================= */
     @media (max-width: 768px) {
       #sidebar {
         position: fixed; top: 0; bottom: 0; left: 0;
@@ -708,7 +561,6 @@ HTML_UI = r"""
           <div class="profile-sub">TJ-AI Studio</div>
         </div>
       </div>
-      <a href="/logout" class="logout-link" title="Выйти">Выход</a>
     </div>
   </aside>
 
@@ -758,8 +610,8 @@ HTML_UI = r"""
     const sidebar = document.getElementById('sidebar');
     const overlay = document.getElementById('overlay');
 
-    const storageKey = 'activeChatId_{{ username }}';
-    const gamesKey = 'jarvisSavedGames_{{ username }}';
+    const storageKey = 'activeChatId_local';
+    const gamesKey = 'jarvisSavedGames_local';
     let currentChatId = localStorage.getItem(storageKey) || null;
     let savedGames = JSON.parse(localStorage.getItem(gamesKey) || '[]');
     let allChats = [];
@@ -1269,7 +1121,7 @@ HTML_UI = r"""
 
     async function loadChats() {
       const res = await fetch('/chats');
-      if (res.status === 401) { window.location.href = '/login'; return []; }
+      if (!res.ok) return [];
       allChats = await res.json();
       renderChatList();
       return allChats;
@@ -1362,7 +1214,6 @@ HTML_UI = r"""
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: currentChatId, message: text, image_data: imgToSend })
       });
-      if (response.status === 401) { window.location.href = '/login'; return; }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
@@ -1410,152 +1261,62 @@ HTML_UI = r"""
 """
 
 
-# ================= РОУТЫ OAUTH (ИСПРАВЛЕНО 405) =================
-@app.route("/auth/google", methods=["GET", "POST"])
-def auth_google():
-    if "google" not in oauth._clients:
-        return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error="Добавь GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET.")
-    return oauth.google.authorize_redirect(url_for("auth_google_callback", _external=True))
-
-
-@app.route("/auth/google/callback", methods=["GET", "POST"])
-def auth_google_callback():
-    try:
-        token = oauth.google.authorize_access_token()
-        info = token.get("userinfo") or oauth.google.userinfo()
-        return login_or_create_oauth_user(info.get("email"), info.get("name") or "GoogleUser", "google")
-    except Exception as e:
-        return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error=f"Ошибка Google OAuth: {e}")
-
-
-@app.route("/auth/github", methods=["GET", "POST"])
-def auth_github():
-    if "github" not in oauth._clients:
-        return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error="Добавь GITHUB_CLIENT_ID и GITHUB_CLIENT_SECRET.")
-    return oauth.github.authorize_redirect(url_for("auth_github_callback", _external=True))
-
-
-@app.route("/auth/github/callback", methods=["GET", "POST"])
-def auth_github_callback():
-    try:
-        token = oauth.github.authorize_access_token()
-        profile = oauth.github.get("user", token=token).json()
-        email = profile.get("email")
-        if not email:
-            emails = oauth.github.get("user/emails", token=token).json()
-            if isinstance(emails, list) and emails:
-                email = next((e for e in emails if e.get("primary")), emails[0]).get("email")
-        return login_or_create_oauth_user(email, profile.get("login") or "GitHubUser", "github")
-    except Exception as e:
-        return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error=f"Ошибка GitHub OAuth: {e}")
-
-
-# ================= АВТОРИЗАЦИЯ =================
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    if "user_id" in session:
-        return redirect(url_for("index"))
-    error = None
-    if request.method == "POST":
-        username = request.form.get("username", "").strip()
-        password = request.form.get("password", "")
-        with get_db() as conn:
-            user = conn.execute("SELECT id, username, password_hash FROM users WHERE username = ?", (username,)).fetchone()
-        if user and user["password_hash"] and check_password_hash(user["password_hash"], password):
-            session["user_id"], session["username"] = user["id"], user["username"]
-            return redirect(url_for("index"))
-        error = "Неверный логин или пароль."
-    return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="login", error=error)
-
-
-@app.route("/register", methods=["GET", "POST"])
-def register():
-    if "user_id" in session:
-        return redirect(url_for("index"))
-    error = None
-    if request.method == "POST":
-        username = request.form.get("username", "").strip()
-        password = request.form.get("password", "")
-        if len(username) < 3 or len(password) < 4:
-            error = "Логин минимум 3 символа, пароль минимум 4."
-        else:
-            try:
-                with get_db() as conn:
-                    cur = conn.execute("INSERT INTO users (username, provider, password_hash) VALUES (?, 'local', ?)", (username, generate_password_hash(password)))
-                    user_id = cur.lastrowid
-                session["user_id"], session["username"] = user_id, username
-                return redirect(url_for("index"))
-            except sqlite3.IntegrityError:
-                error = "Такой логин уже занят."
-    return render_template_string(AUTH_HTML, ai_name=AI_NAME, version=APP_VERSION, mode="register", error=error)
-
-
-@app.route("/logout", methods=["GET", "POST"])
-def logout():
-    session.clear()
-    return redirect(url_for("login"))
-
-
-# ================= РОУТЫ ЧАТА =================
+# ================= РОУТЫ ЧАТА (БЕЗ АВТОРИЗАЦИИ) =================
 @app.route("/", methods=["GET"])
-@login_required
 def index():
-    return render_template_string(HTML_UI, ai_name=AI_NAME, version=APP_VERSION, username=session["username"])
+    return render_template_string(HTML_UI, ai_name=AI_NAME, version=APP_VERSION, username=DEFAULT_USERNAME)
 
 
 @app.route("/chats", methods=["GET"])
-@login_required
 def get_chats():
     with get_db() as conn:
-        rows = conn.execute("SELECT id, title, updated_at FROM chats WHERE user_id = ? ORDER BY updated_at DESC", (session["user_id"],)).fetchall()
+        rows = conn.execute(
+            "SELECT id, title, updated_at FROM chats WHERE user_id = ? ORDER BY updated_at DESC",
+            (DEFAULT_USER_ID,)
+        ).fetchall()
         return jsonify([dict(r) for r in rows])
 
 
 @app.route("/chats", methods=["POST"])
-@login_required
 def create_chat():
     chat_id = uuid.uuid4().hex[:12]
     with get_db() as conn:
-        conn.execute("INSERT INTO chats (id, user_id, title) VALUES (?, ?, 'Новый чат')", (chat_id, session["user_id"]))
+        conn.execute("INSERT INTO chats (id, user_id, title) VALUES (?, ?, 'Новый чат')", (chat_id, DEFAULT_USER_ID))
     return jsonify({"id": chat_id, "title": "Новый чат"})
 
 
 @app.route("/chats/<chat_id>", methods=["GET"])
-@login_required
 def get_chat_messages(chat_id):
     with get_db() as conn:
-        if not conn.execute("SELECT id FROM chats WHERE id = ? AND user_id = ?", (chat_id, session["user_id"])).fetchone():
+        if not conn.execute("SELECT id FROM chats WHERE id = ? AND user_id = ?", (chat_id, DEFAULT_USER_ID)).fetchone():
             return jsonify({"error": "Чат не найден"}), 404
         rows = conn.execute("SELECT role, text, image_data FROM messages WHERE chat_id = ? ORDER BY id ASC", (chat_id,)).fetchall()
         return jsonify([dict(r) for r in rows])
 
 
 @app.route("/chats/<chat_id>/export", methods=["GET"])
-@login_required
 def export_chat_md(chat_id):
     with get_db() as conn:
-        chat_row = conn.execute("SELECT title FROM chats WHERE id = ? AND user_id = ?", (chat_id, session["user_id"])).fetchone()
+        chat_row = conn.execute("SELECT title FROM chats WHERE id = ? AND user_id = ?", (chat_id, DEFAULT_USER_ID)).fetchone()
         if not chat_row:
             return jsonify({"error": "Чат не найден"}), 404
         rows = conn.execute("SELECT role, text, created_at FROM messages WHERE chat_id = ? ORDER BY id ASC", (chat_id,)).fetchall()
     lines = [f"# {chat_row['title']}", f"*Экспортировано из {AI_NAME} v{APP_VERSION} ({COMPANY_NAME})*", ""]
     for r in rows:
-        author = f"**{session['username']}**" if r["role"] == "user" else f"**{AI_NAME}**"
+        author = f"**{DEFAULT_USERNAME}**" if r["role"] == "user" else f"**{AI_NAME}**"
         lines.extend([f"### {author} ({r['created_at']})", r["text"], "\n---\n"])
     safe_name = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ_-]", "_", chat_row["title"])[:40] or "chat"
     return Response("\n".join(lines), mimetype="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{safe_name}.md"'})
 
 
 @app.route("/chats/<chat_id>", methods=["DELETE"])
-@login_required
 def delete_chat(chat_id):
     with get_db() as conn:
-        conn.execute("DELETE FROM chats WHERE id = ? AND user_id = ?", (chat_id, session["user_id"]))
+        conn.execute("DELETE FROM chats WHERE id = ? AND user_id = ?", (chat_id, DEFAULT_USER_ID))
     return jsonify({"status": "ok"})
 
 
 @app.route("/tts", methods=["POST"])
-@login_required
 def tts():
     return Response(asyncio.run(_synthesize_tts(request.json.get("text", ""))), mimetype="audio/mpeg")
 
@@ -1569,10 +1330,9 @@ def _data_url_to_part(data_url: str):
 
 
 @app.route("/chat_stream", methods=["POST"])
-@login_required
 def chat_stream():
-    user_id = session["user_id"]
-    username = session["username"]
+    user_id = DEFAULT_USER_ID
+    username = DEFAULT_USERNAME
     data = request.json or {}
     user_text = (data.get("message") or "").strip()
     image_data = data.get("image_data")
